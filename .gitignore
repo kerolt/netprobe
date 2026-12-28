@@ -1,0 +1,13 @@
+# 构建产物
+/bin/
+/netprobe
+*.test
+*.out
+
+# 从本机 /sys/kernel/btf/vmlinux 生成的内核 BTF 头文件
+bpf/include/vmlinux.h
+
+# 运行时 SQLite 文件
+*.db
+*.db-shm
+*.db-wal
