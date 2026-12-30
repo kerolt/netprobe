@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>netprobe — 网络观测汇总</title>
+<style>
+  :root { --bg: #0f172a; --card: #1e293b; --border: #334155; --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8; --ok: #4ade80; --warn: #fbbf24; --bad: #f87171; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--bg); color: var(--text); font-size: 13px; }
+  header { display: flex; justify-content: space-between; align-items: center; padding: 12px 20px; border-bottom: 1px solid var(--border); background: #0b1120; }
+  header h1 { margin: 0; font-size: 16px; color: var(--accent); }
+  header nav a, header nav button { color: var(--text); background: var(--card); border: 1px solid var(--border); padding: 4px 10px; border-radius: 4px; text-decoration: none; margin-left: 8px; cursor: pointer; font: inherit; }
+  main { max-width: 1400px; margin: 0 auto; padding: 16px 20px; display: grid; gap: 16px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 6px; padding: 12px; }
+  .label { color: var(--muted); font-size: 11px; text-transform: uppercase; }
+  .val { font-size: 20px; font-weight: 700; margin-top: 4px; }
+  .sub { color: var(--muted); font-size: 11px; margin-top: 2px; }
+  h2 { margin: 0 0 8px 0; font-size: 14px; color: var(--accent); }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; }
+  .wrap { overflow-x: auto; }
+  .pill { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 11px; }
+  .ok { background: rgba(74,222,128,.15); color: var(--ok); }
+  .warn { background: rgba(251,191,36,.15); color: var(--warn); }
+  .bad { background: rgba(248,113,113,.15); color: var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <h1>netprobe <span id="kernel" style="color:var(--muted);font-weight:400;font-size:12px;"></span></h1>
+  <nav>
+    <a href="/metrics" target="_blank">/metrics</a>
+    <a href="/api/v1/summary" target="_blank">/api/v1/summary</a>
+    <a href="/healthz" target="_blank">/healthz</a>
+    <button id="toggleBtn">暂停刷新</button>
+  </nav>
+</header>
+<main>
+  <section class="grid">
+    <div class="card"><div class="label">活跃连接</div><div class="val" id="m-active">-</div><div class="sub" id="m-total">总连接: -</div></div>
+    <div class="card"><div class="label">累计流量 (TX / RX)</div><div class="val" id="m-bytes">-</div><div class="sub" id="m-uptime">运行: -</div></div>
+    <div class="card"><div class="label">TCP RTT (p50 / p99)</div><div class="val" id="m-rtt">-</div><div class="sub" id="m-rtt-n">样本: -</div></div>
+    <div class="card"><div class="label">TCP 重传 / 建连失败</div><div class="val" id="m-retrans">-</div><div class="sub" id="m-failed">失败: -</div></div>
+    <div class="card"><div class="label">DNS 延迟 (p50 / p99)</div><div class="val" id="m-dns">-</div><div class="sub" id="m-dns-n">查询: -</div></div>
+    <div class="card"><div class="label">事件丢弃</div><div class="val" id="m-drops">-</div><div class="sub" id="m-events">已处理: -</div></div>
+  </section>
+
+  <section class="card wrap">
+    <h2>进程与 Cgroup 流量排行</h2>
+    <table>
+      <thead><tr><th>进程</th><th>Cgroup</th><th>活跃</th><th>总连接</th><th>失败</th><th>重传</th><th>TX</th><th>RX</th><th>DNS</th></tr></thead>
+      <tbody id="tbl-procs"></tbody>
+    </table>
+  </section>
+
+  <section class="card wrap">
+    <h2>当前活跃 TCP 连接（Top 25）</h2>
+    <table>
+      <thead><tr><th>PID</th><th>进程</th><th>方向</th><th>源地址</th><th>目标地址</th><th>状态</th><th>RTT (ms)</th><th>重传</th><th>TX</th><th>RX</th><th>Cgroup</th></tr></thead>
+      <tbody id="tbl-active"></tbody>
+    </table>
+  </section>
+
+  <section class="card wrap">
+    <h2>最近 DNS 查询</h2>
+    <table>
+      <thead><tr><th>时间</th><th>PID</th><th>进程</th><th>Resolver</th><th>RCODE</th><th>耗时 (ms)</th><th>QType</th><th>QName</th><th>Cgroup</th></tr></thead>
+      <tbody id="tbl-dns"></tbody>
+    </table>
+  </section>
+
+  <section class="card wrap">
+    <h2>探针挂载状态</h2>
+    <table>
+      <thead><tr><th>探针</th><th>模式</th><th>挂载点</th><th>状态</th></tr></thead>
+      <tbody id="tbl-probes"></tbody>
+    </table>
+  </section>
+</main>
+<script>
+let paused = false;
+document.getElementById('toggleBtn').addEventListener('click', () => {
+  paused = !paused;
+  document.getElementById('toggleBtn').textContent = paused ? '恢复刷新' : '暂停刷新';
+});
+function fmtBytes(n) {
+  if (!n) return '0 B';
+  const u = ['B','KiB','MiB','GiB','TiB'];
+  let i = 0; while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return (i === 0 ? n : n.toFixed(1)) + ' ' + u[i];
+}
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+async function refresh() {
+  if (paused) return;
+  try {
+    const [sumRes, actRes, hzRes] = await Promise.all([
+      fetch('/api/v1/summary?top_n=15'),
+      fetch('/api/v1/connections/active?limit=25&sort=bytes'),
+      fetch('/healthz')
+    ]);
+    const sum = await sumRes.json();
+    const act = await actRes.json();
+    const hz = await hzRes.json();
+
+    document.getElementById('kernel').textContent = hz.kernel ? ('kernel ' + hz.kernel) : '';
+    document.getElementById('m-active').textContent = sum.active_connections;
+    document.getElementById('m-total').textContent = '总连接: ' + sum.total_connections;
+    document.getElementById('m-bytes').textContent = fmtBytes(sum.total_bytes_tx) + ' / ' + fmtBytes(sum.total_bytes_rx);
+    document.getElementById('m-uptime').textContent = '运行: ' + Math.floor(sum.uptime_seconds) + 's';
+    document.getElementById('m-rtt').textContent = sum.rtt.samples ? (sum.rtt.p50_ms.toFixed(2) + ' / ' + sum.rtt.p99_ms.toFixed(2) + ' ms') : '-';
+    document.getElementById('m-rtt-n').textContent = '样本: ' + sum.rtt.samples;
+    document.getElementById('m-retrans').textContent = sum.total_retransmits;
+    document.getElementById('m-failed').textContent = '失败: ' + sum.failed_connections;
+    document.getElementById('m-dns').textContent = sum.dns_latency.samples ? (sum.dns_latency.p50_ms.toFixed(2) + ' / ' + sum.dns_latency.p99_ms.toFixed(2) + ' ms') : '-';
+    document.getElementById('m-dns-n').textContent = '查询: ' + sum.total_dns_queries;
+    document.getElementById('m-drops').textContent = sum.drops.total_dropped;
+    document.getElementById('m-events').textContent = '已处理: ' + sum.total_events;
+
+    document.getElementById('tbl-procs').innerHTML = (sum.top_processes || []).map(p =>
+      `<tr><td>${esc(p.comm)}</td><td>${esc(p.cgroup_path)}</td><td>${p.active_conns}</td><td>${p.total_conns}</td><td>${p.failed_conns}</td><td>${p.retransmits}</td><td>${fmtBytes(p.bytes_tx)}</td><td>${fmtBytes(p.bytes_rx)}</td><td>${p.dns_queries}</td></tr>`
+    ).join('') || '<tr><td colspan="9" style="color:var(--muted)">暂无数据</td></tr>';
+
+    document.getElementById('tbl-active').innerHTML = (act.connections || []).map(c =>
+      `<tr><td>${c.pid}</td><td>${esc(c.comm)}</td><td>${esc(c.direction)}</td><td>${esc(c.src_addr)}:${c.src_port}</td><td>${esc(c.dst_addr)}:${c.dst_port}</td><td>${esc(c.state)}</td><td>${(c.srtt_us/1000).toFixed(2)}</td><td>${c.retransmits}</td><td>${fmtBytes(c.bytes_tx)}</td><td>${fmtBytes(c.bytes_rx)}</td><td>${esc(c.cgroup_path)}</td></tr>`
+    ).join('') || '<tr><td colspan="11" style="color:var(--muted)">当前无活跃连接</td></tr>';
+
+    document.getElementById('tbl-dns').innerHTML = (sum.recent_dns || []).map(d =>
+      `<tr><td>${esc(d.timestamp)}</td><td>${d.pid}</td><td>${esc(d.comm)}</td><td>${esc(d.resolver_addr)}:${d.resolver_port}</td><td><span class="pill ${d.rcode === 'NOERROR' ? 'ok' : 'bad'}">${esc(d.rcode)}</span></td><td>${d.duration_ms.toFixed(2)}</td><td>${esc(d.qtype || '-')}</td><td>${esc(d.qname || '(disabled)')}</td><td>${esc(d.cgroup_path)}</td></tr>`
+    ).join('') || '<tr><td colspan="9" style="color:var(--muted)">暂无 DNS 记录</td></tr>';
+
+    document.getElementById('tbl-probes').innerHTML = (hz.probes || []).map(pr =>
+      `<tr><td>${esc(pr.name)}</td><td>${esc(pr.mode)}</td><td>${esc(pr.target)}</td><td><span class="pill ${pr.active ? (pr.fallback ? 'warn' : 'ok') : 'bad'}">${pr.active ? (pr.fallback ? 'FALLBACK' : 'ACTIVE') : 'INACTIVE'}</span> ${esc(pr.error || '')}</td></tr>`
+    ).join('');
+  } catch (e) { console.error(e); }
+}
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>
