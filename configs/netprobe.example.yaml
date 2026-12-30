@@ -1,0 +1,43 @@
+# netprobe 配置文件示例
+# 使用方式：sudo netprobe run --config /etc/netprobe/netprobe.yaml
+
+listen_addr: "127.0.0.1:9108"
+log_level: "info" # 日志级别：debug | info | warn | error
+
+ebpf:
+  # ringbuf 缓冲大小（字节），必须为 4096 页大小的 2 的幂次
+  ringbuf_bytes: 4194304        # 默认 4 MiB
+  max_conn_entries: 65536       # conn_meta LRU map 最大条目数
+  max_dns_inflight: 16384       # dns_inflight LRU map 最大条目数
+  rtt_probe_mode: "kprobe"      # RTT 采集模式：kprobe (tcp_rcv_established) | tracepoint (tcp_probe)
+  rtt_min_interval: "100ms"     # 单连接 RTT 采样最小间隔
+  connections_only: false       # 为 true 时仅采集连接生命周期，关闭 RTT、重传和 DNS
+  drop_poll_interval: "2s"      # 轮询内核 per-CPU drop_stats 的周期
+
+dns:
+  enabled: true
+  port: 53
+  capture_qname: false          # 隐私默认：仅记录元数据（rcode、耗时、resolver），不记录域名
+
+filters:
+  pids: []                      # 例如：[1234]
+  cgroup_paths: []              # 例如：["/kubepods.slice", "/system.slice/nginx.service"]
+  ports: []                     # 例如：[80, 443]
+  cidrs: []                     # 例如：["10.0.0.0/8", "fd00::/8"]
+  sample_rate: 1.0              # 采样率，范围 (0.0, 1.0]，1.0 表示全量采集
+
+storage:
+  path: "/var/lib/netprobe/netprobe.db"
+  retention: "24h"
+  cleanup_interval: "5m"
+  batch_size: 256
+  flush_interval: "500ms"
+  max_connections: 500000
+  max_dns_queries: 500000
+
+metrics:
+  max_label_groups: 500         # 超出上限的 (comm, cgroup) 标签组合自动折叠为 "_other"
+
+jsonl:
+  output: ""                    # 可选 JSONL 输出路径，填 "-" 输出到标准输出，留空关闭
+  buffer_size: 4096

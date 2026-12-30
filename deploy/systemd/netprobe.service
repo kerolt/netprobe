@@ -1,0 +1,25 @@
+[Unit]
+Description=netprobe eBPF Linux Network Observation Probe
+Documentation=https://github.com/kerolt/netprobe
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStartPre=/usr/local/bin/netprobe self-check --config /etc/netprobe/netprobe.yaml
+ExecStart=/usr/local/bin/netprobe run --config /etc/netprobe/netprobe.yaml
+Restart=on-failure
+RestartSec=3s
+LimitMEMLOCK=infinity
+StateDirectory=netprobe
+ConfigurationDirectory=netprobe
+
+# CO-RE eBPF ringbuf、tracepoint、kprobe 以及 cgroup/tracefs 读取所需的最小 capabilities
+AmbientCapabilities=CAP_BPF CAP_PERFMON CAP_DAC_READ_SEARCH
+CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_DAC_READ_SEARCH
+NoNewPrivileges=true
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
